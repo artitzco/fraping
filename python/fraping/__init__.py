@@ -3,6 +3,7 @@ import numexpr as ne
 import pandas as pd
 import numpy as np
 
+
 class FRAPData:
 
     def __init__(self, seconds, photo, source, area_source, recovery, control, back=None):
@@ -14,15 +15,16 @@ class FRAPData:
         self.recovery_area = recovery[area_source].iloc[0]
         self.control_area = control[area_source].iloc[0]
         self.back_area = None if back is None else back[area_source].iloc[0]
-        self.time = np.linspace(0, self.seconds, len(self.recovery))
+        time = np.linspace(0, self.seconds, len(self.recovery))
+        self.time = time - time[self.photo - 1]
 
     def fluorescence(self,
                      formule='(ra - ba) / ca',
                      time=None,
                      standardized=True,
                      after_bleaching=True,
-                     adjust_time=True,
-                     standardize_limits=(0, 1)):
+                     standardize_limits=(0, 1)
+                     ):
         r = self.recovery
         c = self.control
         b = 0 if self.back is None else self.back
@@ -37,11 +39,7 @@ class FRAPData:
                 (values[self.photo - 1] - values[0])
             values = standardize_limits[0] + \
                 (standardize_limits[1] - standardize_limits[0]) * values
-
-        if adjust_time:
-            index = self.time.copy() - self.time[self.photo - 1]
-        else:
-            index = self.time.copy()
+        index = self.time.copy()
 
         if after_bleaching:
             index = index[self.photo - 1:]
@@ -53,6 +51,8 @@ class FRAPData:
             if isinstance(time, tuple):
                 time = np.linspace(time[0], time[1], time[2])
             serie = pd.Series(np.interp(time, index, values), index=time)
+        serie.name = 'fluorescence'
+        serie.index.name = 'time'
         return serie
 
 
@@ -70,14 +70,33 @@ class FRAPDataFrame:
         for file in Path.cwd().glob(path):
             dfs = pd.read_excel(file, sheet_name=None)
             self.frap_data.append(FRAPData(seconds=seconds,
-                                      photo=photo,
-                                      source=source,
-                                      area_source=area,
-                                      recovery=dfs[recovery],
-                                      control=dfs[control],
-                                      back=dfs[back]))
+                                           photo=photo,
+                                           source=source,
+                                           area_source=area,
+                                           recovery=dfs[recovery],
+                                           control=dfs[control],
+                                           back=dfs[back]))
         return self
-    
+
+    def fluorescence(self,
+                     formule='(ra - ba) / ca',
+                     time=None,
+                     standardized=True,
+                     after_bleaching=True,
+                     standardize_limits=(0, 1)
+                     ):
+        df_list = []
+        for expr, data in enumerate(self.frap_data):
+            df = data.fluorescence(formule=formule,
+                                   time=time,
+                                   standardized=standardized,
+                                   after_bleaching=after_bleaching,
+                                   standardize_limits=standardize_limits).reset_index()
+            df['expr'] = expr
+            df_list.append(df)
+        if df_list:
+            return pd.concat(df_list)
+
     def __str__(self):
         return f'FRAPDataFrame({self.name})'
 
