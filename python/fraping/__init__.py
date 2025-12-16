@@ -23,8 +23,7 @@ class FRAPData:
                      time=None,
                      standardized=True,
                      after_bleaching=True,
-                     standardize_limits=(0, 1)
-                     ):
+                     standardize_limits=(0, 1)):
         r = self.recovery
         c = self.control
         b = 0 if self.back is None else self.back
@@ -83,8 +82,7 @@ class FRAPDataFrame:
                      time=None,
                      standardized=True,
                      after_bleaching=True,
-                     standardize_limits=(0, 1)
-                     ):
+                     standardize_limits=(0, 1)):
         df_list = []
         for expr, data in enumerate(self.frap_data):
             df = data.fluorescence(formule=formule,
@@ -96,6 +94,35 @@ class FRAPDataFrame:
             df_list.append(df)
         if df_list:
             return pd.concat(df_list)
+
+    def time_range(self, after_bleaching=True):
+        pass
+        sup = [x.time[-1] for x in self.frap_data]
+        if after_bleaching:
+            inf = np.zeros(len(sup))
+        else:
+            inf = [x.time[0] for x in self.frap_data]
+        return np.stack([inf, sup], axis=1)
+
+    def points(self, after_bleaching=True):
+
+        if after_bleaching:
+            return np.array([len(x.time)-x.photo+1 for x in self.frap_data])
+        return np.array([len(x.time) for x in self.frap_data])
+
+    def time(self, size=None, after_bleaching=True, inner=True):
+        if size is None:
+            size = int(
+                np.ceil(self.points(after_bleaching=after_bleaching).mean()))
+        time_range = self.time_range(after_bleaching=after_bleaching)
+        if inner:
+            start = max(time_range[:, 0])
+            end = min(time_range[:, 1])
+        else:
+            start = min(time_range[:, 0])
+            end = max(time_range[:, 1])
+
+        return np.linspace(start, end, size)
 
     def __str__(self):
         return f'FRAPDataFrame({self.name})'
