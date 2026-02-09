@@ -5,24 +5,25 @@ import pandas as pd
 import numpy as np
 
 
-class FitModel:
-    def __init__(self, distr: rv_continuous, **params):
-        self.distr = distr
+class RecoveryModel:
+    def __init__(self, distribution: rv_continuous, **params):
+        self.distribution = distribution
         self.params = params
-        self.dim = len(params) + 1
+        self.dimension = len(params) + 1
 
-    def fit(self, time):
-        x_0 = (1, *self.params.values())
+    def function(self, x=None):
+        if x is None:
+            x = (1, *self.params.values())
 
-        def fun(x=x_0):
+        def fun(time, x=x):
             alpha = x[0]
             params = {k: x[i+1] for i, k in enumerate(self.params.keys())}
-            return alpha * self.distr.cdf(time, **params)
+            return alpha * self.distribution.cdf(time, **params)
         return fun
 
     def __str__(self):
 
-        return f'Distr({self.distr.name}, {', '.join([f'{k}={v}' for k, v in self.params.items()])})'
+        return f'Distr({self.distribution.name}, {', '.join([f'{k}={v}' for k, v in self.params.items()])})'
 
     def __repr__(self):
         return self.__str__()
@@ -43,11 +44,11 @@ class FRAPData:
         self.time = time - time[self.photo - 1]
 
     def fluorescence(self,
-                     formule='(ra - ba) / ca',
+                     formula='(ra - ba) / ca',
                      time=None,
-                     standardized=True,
-                     after_bleaching=True,
-                     standardize_limits=(0, 1)) -> pd.Series:
+                     normalize=True,
+                     after_bleach=True,
+                     norm_range=(0, 1)) -> pd.Series:
         r = self.recovery
         c = self.control
         b = 0 if self.back is None else self.back
@@ -55,16 +56,16 @@ class FRAPData:
         ca = c / self.control_area
         ba = 0 if self.back is None else (b / self.back_area)
 
-        values = ne.evaluate(formule, local_dict={'r': r, 'b': b, 'c': c,
+        values = ne.evaluate(formula, local_dict={'r': r, 'b': b, 'c': c,
                                                   'ra': ra, 'ba': ba, 'ca': ca})
-        if standardized:
+        if normalize:
             values = (values[self.photo - 1] - values) / \
                 (values[self.photo - 1] - values[0])
-            values = standardize_limits[0] + \
-                (standardize_limits[1] - standardize_limits[0]) * values
+            values = norm_range[0] + \
+                (norm_range[1] - norm_range[0]) * values
         index = self.time.copy()
 
-        if after_bleaching:
+        if after_bleach:
             index = index[self.photo - 1:]
             values = values[self.photo - 1:]
 
@@ -78,82 +79,82 @@ class FRAPData:
         serie.index.name = 'time'
         return serie
 
-    def fit_luorescence(self,
-                        model: FitModel,
-                        formule='(ra - ba) / ca',
-                        time=None
-                        ) -> pd.Series:
+    def fitted_fluorescence(self,
+                           model: RecoveryModel,
+                           formula='(ra - ba) / ca',
+                           time=None
+                           ) -> pd.Series:
 
-        serie = self.fluorescence(formule=formule,
+        serie = self.fluorescence(formula=formula,
                                   time=None,
-                                  standardized=True,
-                                  after_bleaching=True,
-                                  standardize_limits=(0, 1))
+                                  normalize=True,
+                                  after_bleach=True,
+                                  norm_range=(0, 1))
 
         pass
 
 
-class FRAPDataFrame:
+class FRAPDataset:
 
     def __init__(self, name):
         self.name = name
-        self.frap_data = []
+        self.experiments = []
 
-    def from_excel(self, seconds, photo, source, area, path, sheets=None) -> 'FRAPDataFrame':
+    def from_excel(self, seconds, photo, source, area, path, sheets=None) -> 'FRAPDataset':
         if sheets is None:
             recovery = 'recovery'
             control = 'control'
             back = 'back'
         for file in Path.cwd().glob(path):
             dfs = pd.read_excel(file, sheet_name=None)
-            self.frap_data.append(FRAPData(seconds=seconds,
-                                           photo=photo,
-                                           source=source,
-                                           area_source=area,
-                                           recovery=dfs[recovery],
-                                           control=dfs[control],
-                                           back=dfs[back]))
+            self.experiments.append(FRAPData(seconds=seconds,
+                                             photo=photo,
+                                             source=source,
+                                             area_source=area,
+                                             recovery=dfs[recovery],
+                                             control=dfs[control],
+                                             back=dfs[back]))
         return self
 
     def fluorescence(self,
-                     formule='(ra - ba) / ca',
+                     formula='(ra - ba) / ca',
                      time=(),
-                     standardized=True,
-                     after_bleaching=True,
-                     standardize_limits=(0, 1)) -> pd.DataFrame:
+                     normalize=True,
+                     after_bleach=True,
+                     norm_range=(0, 1)) -> pd.DataFrame:
         if not time and time is not None:
-            time = self.time(after_bleaching=after_bleaching)
+            time = self.time_grid(after_bleach=after_bleach)
         df_list = []
-        for expr, data in enumerate(self.frap_data):
-            df = data.fluorescence(formule=formule,
+        for replicate, data in enumerate(self.experiments):
+            df = data.fluorescence(formula=formula,
                                    time=time,
-                                   standardized=standardized,
-                                   after_bleaching=after_bleaching,
-                                   standardize_limits=standardize_limits).reset_index()
-            df['expr'] = expr
+                                   normalize=normalize,
+                                   after_bleach=after_bleach,
+                                   norm_range=norm_range).reset_index()
+            df['replicate'] = replicate
             df_list.append(df)
         if df_list:
             return pd.concat(df_list)
 
-    def time_range(self, after_bleaching=True):
+    def time_range(self, after_bleach=True):
         pass
-        sup = [x.time[-1] for x in self.frap_data]
-        if after_bleaching:
+        sup = [x.time[-1] for x in self.experiments]
+        if after_bleach:
             inf = np.zeros(len(sup))
         else:
-            inf = [x.time[0] for x in self.frap_data]
+            inf = [x.time[0] for x in self.experiments]
         return np.stack([inf, sup], axis=1)
 
-    def points(self, after_bleaching=True):
-        if after_bleaching:
-            return np.array([len(x.time) - x.photo + 1 for x in self.frap_data])
-        return np.array([len(x.time) for x in self.frap_data])
+    def time_points(self, after_bleach=True):
+        if after_bleach:
+            return np.array([len(x.time) - x.photo + 1 for x in self.experiments])
+        return np.array([len(x.time) for x in self.experiments])
 
-    def time(self, size=None, after_bleaching=True, inner=True):
+    def time_grid(self, size=None, after_bleach=True, inner=True):
         if size is None:
             size = int(
-                np.ceil(self.points(after_bleaching=after_bleaching).mean()))
-        time_range = self.time_range(after_bleaching=after_bleaching)
+                np.ceil(self.time_points(after_bleach=after_bleach).mean()))
+        time_range = self.time_range(after_bleach=after_bleach)
         if inner:
             start = max(time_range[:, 0])
             end = min(time_range[:, 1])
@@ -163,7 +164,7 @@ class FRAPDataFrame:
         return np.linspace(start, end, size)
 
     def __str__(self):
-        return f'FRAPDataFrame({self.name})'
+        return f'FRAPDataset({self.name})'
 
     def __repr__(self):
         return self.__str__()
