@@ -1,7 +1,31 @@
+from scipy.stats import rv_continuous
 from pathlib import Path
 import numexpr as ne
 import pandas as pd
 import numpy as np
+
+
+class FitModel:
+    def __init__(self, distr: rv_continuous, **params):
+        self.distr = distr
+        self.params = params
+        self.dim = len(params) + 1
+
+    def fit(self, time):
+        x_0 = (1, *self.params.values())
+
+        def fun(x=x_0):
+            alpha = x[0]
+            params = {k: x[i+1] for i, k in enumerate(self.params.keys())}
+            return alpha * self.distr.cdf(time, **params)
+        return fun
+
+    def __str__(self):
+
+        return f'Distr({self.distr.name}, {', '.join([f'{k}={v}' for k, v in self.params.items()])})'
+
+    def __repr__(self):
+        return self.__str__()
 
 
 class FRAPData:
@@ -23,7 +47,7 @@ class FRAPData:
                      time=None,
                      standardized=True,
                      after_bleaching=True,
-                     standardize_limits=(0, 1)):
+                     standardize_limits=(0, 1)) -> pd.Series:
         r = self.recovery
         c = self.control
         b = 0 if self.back is None else self.back
@@ -54,6 +78,20 @@ class FRAPData:
         serie.index.name = 'time'
         return serie
 
+    def fit_luorescence(self,
+                        model: FitModel,
+                        formule='(ra - ba) / ca',
+                        time=None
+                        ) -> pd.Series:
+
+        serie = self.fluorescence(formule=formule,
+                                  time=None,
+                                  standardized=True,
+                                  after_bleaching=True,
+                                  standardize_limits=(0, 1))
+
+        pass
+
 
 class FRAPDataFrame:
 
@@ -61,7 +99,7 @@ class FRAPDataFrame:
         self.name = name
         self.frap_data = []
 
-    def from_excel(self, seconds, photo, source, area, path, sheets=None):
+    def from_excel(self, seconds, photo, source, area, path, sheets=None) -> 'FRAPDataFrame':
         if sheets is None:
             recovery = 'recovery'
             control = 'control'
@@ -79,10 +117,12 @@ class FRAPDataFrame:
 
     def fluorescence(self,
                      formule='(ra - ba) / ca',
-                     time=None,
+                     time=(),
                      standardized=True,
                      after_bleaching=True,
-                     standardize_limits=(0, 1)):
+                     standardize_limits=(0, 1)) -> pd.DataFrame:
+        if not time and time is not None:
+            time = self.time(after_bleaching=after_bleaching)
         df_list = []
         for expr, data in enumerate(self.frap_data):
             df = data.fluorescence(formule=formule,
@@ -105,9 +145,8 @@ class FRAPDataFrame:
         return np.stack([inf, sup], axis=1)
 
     def points(self, after_bleaching=True):
-
         if after_bleaching:
-            return np.array([len(x.time)-x.photo+1 for x in self.frap_data])
+            return np.array([len(x.time) - x.photo + 1 for x in self.frap_data])
         return np.array([len(x.time) for x in self.frap_data])
 
     def time(self, size=None, after_bleaching=True, inner=True):
@@ -121,7 +160,6 @@ class FRAPDataFrame:
         else:
             start = min(time_range[:, 0])
             end = max(time_range[:, 1])
-
         return np.linspace(start, end, size)
 
     def __str__(self):

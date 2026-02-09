@@ -21,8 +21,8 @@ dependencies = [
     "pandas",
     "matplotlib",
     "utilitz",
-    seaborn,
-    numexpr
+    "seaborn",
+    "numexpr"
 ]
 
 [project.urls]
