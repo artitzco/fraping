@@ -9,13 +9,13 @@ import numpy as np
 class RecoveryModel:
     def __init__(self, distribution: rv_continuous, **params):
         self.distribution = distribution
-        self.params = params
         self.param_keys = tuple(params.keys())
+        self.param_values = tuple(params.values())
         self.dimension = len(params) + 1
 
     @property
     def initial(self):
-        return {'alpha': 1, ** self.params}
+        return {'alpha': 1, **dict(zip(self.param_keys, self.param_values))}
 
     def function(self, x=None):
         if x is None:
@@ -31,7 +31,7 @@ class RecoveryModel:
 
     def __str__(self):
 
-        return f'Distr({self.distribution.name}, {', '.join([f'{k}={v}' for k, v in self.params.items()])})'
+        return f'Distr({self.distribution.name}, {", ".join([f"{k}={v}" for k, v in zip(self.param_keys, self.param_values)])})'
 
     def __repr__(self):
         return self.__str__()
@@ -172,6 +172,19 @@ class FRAPDataset:
             df_list.append(df)
         if df_list:
             return pd.concat(df_list)
+
+    def fitted_fluorescence(self,
+                            model: RecoveryModel,
+                            formula='(ra - ba) / ca',
+                            method='L-BFGS-B'):
+        results = []
+        for replicate, data in enumerate(self.experiments):
+            res = data.fitted_fluorescence(model=model,
+                                           formula=formula,
+                                           method=method)
+            res['replicate'] = replicate
+            results.append(res)
+        return results
 
     def time_range(self, after_bleach=True):
         pass
