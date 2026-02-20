@@ -1,4 +1,5 @@
 from scipy.stats import rv_continuous
+from scipy.optimize import minimize
 from pathlib import Path
 import numexpr as ne
 import pandas as pd
@@ -9,15 +10,22 @@ class RecoveryModel:
     def __init__(self, distribution: rv_continuous, **params):
         self.distribution = distribution
         self.params = params
+        self.param_keys = tuple(params.keys())
         self.dimension = len(params) + 1
+
+    @property
+    def initial(self):
+        return {'alpha': 1, ** self.params}
 
     def function(self, x=None):
         if x is None:
-            x = (1, *self.params.values())
+            x = list(self.initial.values())
+
+        keys = self.param_keys
 
         def fun(time, x=x):
             alpha = x[0]
-            params = {k: x[i+1] for i, k in enumerate(self.params.keys())}
+            params = dict(zip(keys, x[1:]))
             return alpha * self.distribution.cdf(time, **params)
         return fun
 
@@ -80,18 +88,47 @@ class FRAPData:
         return serie
 
     def fitted_fluorescence(self,
-                           model: RecoveryModel,
-                           formula='(ra - ba) / ca',
-                           time=None
-                           ) -> pd.Series:
-
+                            model: RecoveryModel,
+                            formula='(ra - ba) / ca',
+                            method='L-BFGS-B'
+                            ) -> pd.Series:
         serie = self.fluorescence(formula=formula,
                                   time=None,
                                   normalize=True,
                                   after_bleach=True,
                                   norm_range=(0, 1))
 
-        pass
+        time = serie.index.to_numpy()
+        fluorescence = serie.values
+        x0 = np.array(list(model.initial.values()))
+        fun = model.function()
+
+        def error2(x):
+            dif = fun(time, x=x) - fluorescence
+            return np.log1p(dif * dif).sum()
+
+        result = minimize(
+            error2,
+            x0,
+            method=method
+        )
+
+        return {
+            'model': lambda time: fun(time, x=result.x),
+            'parameters': {
+                'alpha': result.x[0],
+                **{k: result.x[i+1] for i, k in enumerate(model.param_keys)}
+            },
+            'loss': result.fun,
+            'converged': result.success,
+            'message': result.message,
+            'optimization': {
+                'method': method,
+                'iterations': result.nit,
+                'function_evaluations': result.nfev,
+                'jacobian_evaluations': result.njev
+            }
+        }
 
 
 class FRAPDataset:
