@@ -7,6 +7,7 @@ import numpy as np
 
 
 class RecoveryModel:
+
     def __init__(self, distribution: rv_continuous, **params):
         self.distribution = distribution
         self.param_keys = tuple(params.keys())
@@ -51,6 +52,46 @@ class FRAPData:
         time = np.linspace(0, self.seconds, len(self.recovery))
         self.time = time - time[self.photo - 1]
 
+    def fluorescence_model(self,
+                           model: RecoveryModel,
+                           formula='(ra - ba) / ca',
+                           method='L-BFGS-B'
+                           ) -> dict:
+        serie = self.fluorescence(formula=formula,
+                                  time=None,
+                                  normalize=True,
+                                  after_bleach=True,
+                                  norm_range=(0, 1))
+
+        time = serie.index.to_numpy()
+        fluorescence = serie.values
+        x0 = np.array(list(model.initial.values()))
+        fun = model.function()
+
+        def error2(x):
+            dif = fun(time, x=x) - fluorescence
+            return np.log1p(dif * dif).sum()
+
+        result = minimize(error2,
+                          x0,
+                          method=method)
+        return {
+            'model': lambda time: fun(time, x=result.x),
+            'parameters': {
+                'alpha': result.x[0],
+                **{k: result.x[i+1] for i, k in enumerate(model.param_keys)}
+            },
+            'loss': result.fun,
+            'converged': result.success,
+            'message': result.message,
+            'optimization': {
+                'method': method,
+                'iterations': result.nit,
+                'function_evaluations': result.nfev,
+                'jacobian_evaluations': result.njev
+            }
+        }
+
     def fluorescence(self,
                      formula='(ra - ba) / ca',
                      time=None,
@@ -64,8 +105,9 @@ class FRAPData:
         ca = c / self.control_area
         ba = 0 if self.back is None else (b / self.back_area)
 
-        values = ne.evaluate(formula, local_dict={'r': r, 'b': b, 'c': c,
-                                                  'ra': ra, 'ba': ba, 'ca': ca})
+        values = ne.evaluate(formula,
+                             local_dict={'r': r, 'b': b, 'c': c,
+                                         'ra': ra, 'ba': ba, 'ca': ca})
         if normalize:
             values = (values[self.photo - 1] - values) / \
                 (values[self.photo - 1] - values[0])
@@ -88,47 +130,67 @@ class FRAPData:
         return serie
 
     def fitted_fluorescence(self,
-                            model: RecoveryModel,
                             formula='(ra - ba) / ca',
-                            method='L-BFGS-B'
-                            ) -> pd.Series:
-        serie = self.fluorescence(formula=formula,
-                                  time=None,
-                                  normalize=True,
-                                  after_bleach=True,
-                                  norm_range=(0, 1))
+                            time=None,
+                            normalize=True,
+                            after_bleach=True,
+                            norm_range=(0, 1),
+                            model=None,
+                            method='L-BFGS-B') -> pd.Series:
+        if model is None:
+            return self.fluorescence(formula=formula,
+                                     time=time,
+                                     normalize=normalize,
+                                     after_bleach=after_bleach,
+                                     norm_range=norm_range)
+        elif isinstance(model, RecoveryModel):
+            fit = self.fluorescence_model(model=model,
+                                          formula=formula,
+                                          method=method)
 
-        time = serie.index.to_numpy()
-        fluorescence = serie.values
-        x0 = np.array(list(model.initial.values()))
-        fun = model.function()
+            if time is None:
+                time_array = self.time.copy()
+                if after_bleach:
+                    time_array = time_array[self.photo - 1:]
+            else:
+                if isinstance(time, tuple):
+                    time_array = np.linspace(time[0], time[1], time[2])
+                else:
+                    time_array = time
 
-        def error2(x):
-            dif = fun(time, x=x) - fluorescence
-            return np.log1p(dif * dif).sum()
+            values = fit['model'](time_array)
 
-        result = minimize(
-            error2,
-            x0,
-            method=method
-        )
+            if normalize:
+                values = norm_range[0] + \
+                    (norm_range[1] - norm_range[0]) * values
+            else:
+                r = self.recovery
+                c = self.control
+                b = 0 if self.back is None else self.back
+                ra = r / self.recovery_area
+                ca = c / self.control_area
+                ba = 0 if self.back is None else (b / self.back_area)
 
-        return {
-            'model': lambda time: fun(time, x=result.x),
-            'parameters': {
-                'alpha': result.x[0],
-                **{k: result.x[i+1] for i, k in enumerate(model.param_keys)}
-            },
-            'loss': result.fun,
-            'converged': result.success,
-            'message': result.message,
-            'optimization': {
-                'method': method,
-                'iterations': result.nit,
-                'function_evaluations': result.nfev,
-                'jacobian_evaluations': result.njev
-            }
-        }
+                raw_values = ne.evaluate(formula,
+                                         local_dict={'r': r, 'b': b, 'c': c,
+                                                     'ra': ra, 'ba': ba, 'ca': ca})
+                v_photo = raw_values[self.photo - 1]
+                v_0 = raw_values[0]
+                values = v_photo - values * (v_photo - v_0)
+
+            serie = pd.Series(values, index=time_array)
+            serie.name = 'predicted_fluorescence'
+            serie.index.name = 'time'
+            return serie
+        else:
+            raise TypeError(
+                "model must be None or an instance of RecoveryModel")
+
+    def __str__(self):
+        return f'FRAPData(seconds={self.seconds}, photo={self.photo}, points={len(self.recovery)})'
+
+    def __repr__(self):
+        return self.__str__()
 
 
 class FRAPDataset:
@@ -153,6 +215,19 @@ class FRAPDataset:
                                              back=dfs[back]))
         return self
 
+    def fluorescence_model(self,
+                           model: RecoveryModel,
+                           formula='(ra - ba) / ca',
+                           method='L-BFGS-B'):
+        results = []
+        for replicate, data in enumerate(self.experiments):
+            res = data.fluorescence_model(model=model,
+                                          formula=formula,
+                                          method=method)
+            res['replicate'] = replicate
+            results.append(res)
+        return results
+
     def fluorescence(self,
                      formula='(ra - ba) / ca',
                      time=(),
@@ -172,19 +247,6 @@ class FRAPDataset:
             df_list.append(df)
         if df_list:
             return pd.concat(df_list)
-
-    def fitted_fluorescence(self,
-                            model: RecoveryModel,
-                            formula='(ra - ba) / ca',
-                            method='L-BFGS-B'):
-        results = []
-        for replicate, data in enumerate(self.experiments):
-            res = data.fitted_fluorescence(model=model,
-                                           formula=formula,
-                                           method=method)
-            res['replicate'] = replicate
-            results.append(res)
-        return results
 
     def time_range(self, after_bleach=True):
         pass
