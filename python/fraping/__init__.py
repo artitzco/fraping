@@ -1,41 +1,10 @@
-from scipy.stats import rv_continuous
 from scipy.optimize import minimize
 from pathlib import Path
 import numexpr as ne
 import pandas as pd
 import numpy as np
 
-
-class RecoveryModel:
-
-    def __init__(self, distribution: rv_continuous, **params):
-        self.distribution = distribution
-        self.param_keys = tuple(params.keys())
-        self.param_values = tuple(params.values())
-        self.dimension = len(params) + 1
-
-    @property
-    def initial(self):
-        return {'alpha': 1, **dict(zip(self.param_keys, self.param_values))}
-
-    def function(self, x=None):
-        if x is None:
-            x = list(self.initial.values())
-
-        keys = self.param_keys
-
-        def fun(time, x=x):
-            alpha = x[0]
-            params = dict(zip(keys, x[1:]))
-            return alpha * self.distribution.cdf(time, **params)
-        return fun
-
-    def __str__(self):
-
-        return f'Distr({self.distribution.name}, {", ".join([f"{k}={v}" for k, v in zip(self.param_keys, self.param_values)])})'
-
-    def __repr__(self):
-        return self.__str__()
+from .models import *
 
 
 class FRAPData:
@@ -76,12 +45,13 @@ class FRAPData:
                           x0,
                           method=method)
         return {
-            'model': lambda time: fun(time, x=result.x),
+            'model': str(model),
+            'function': lambda time: fun(time, x=result.x),
             'parameters': {
                 'alpha': result.x[0],
                 **{k: result.x[i+1] for i, k in enumerate(model.param_keys)}
             },
-            'loss': result.fun,
+            'error': np.abs(fun(time, x=result.x) - fluorescence).mean(),
             'converged': result.success,
             'message': result.message,
             'optimization': {
@@ -158,7 +128,7 @@ class FRAPData:
                 else:
                     time_array = time
 
-            values = fit['model'](time_array)
+            values = fit['function'](time_array)
 
             if normalize:
                 values = norm_range[0] + \
@@ -253,6 +223,8 @@ class FRAPDataset:
             result_df = pd.concat(df_list)
             if model is not None:
                 result_df['model'] = model.distribution.name
+            else:
+                result_df['model'] = None
             return result_df
 
     def time_range(self, after_bleach=True):
