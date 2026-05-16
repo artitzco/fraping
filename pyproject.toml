@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fraping"
+version = "2.0.0"
+authors = [
+  { name="Artitzco", email="artitzco@proton.me" },
+]
+description = "Package for FRAP Data Analysis and Interpretation"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "scipy",
+    "pandas",
+    "matplotlib",
+    "utilitz",
+    "seaborn",
+    "numexpr"
+]
+
+[project.urls]
+Homepage = "https://github.com/artitzco/fraping"
+Issues = "https://github.com/artitzco/fraping/issues"
